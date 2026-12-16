@@ -2,7 +2,7 @@
 amends "hk:/Config.pkl"
 import "hk:/Builtins.pkl"
 
-min_hk_version = "2.16.0"
+min_hk_version = "2.17.0"
 fail_fast = false
 recheck_after_fix = true
 
@@ -25,8 +25,18 @@ hooks {
 
 steps {
   ["hk-validate"] = Builtins.hk_validate
+  ["unicode-smuggling-guard"] {
+    glob = "**/*"
+    cache = true
+    check = new CommandSpec {
+      command = new Command {
+        argv = List("uvx", "unicode-smuggling-guard==1.4.0", "--", "{{files}}")
+      }
+      effect = "read"
+    }
+  }
   ["fix-byte-order-marker"] = Builtins.byte_order_marker
-  // Check extensionless files too, but do not invoke the checker with an empty list.
+  // hk's types = ["text"] misclassifies PEM/OpenSSH keys as binary; use glob + types = null (allow_binary = false still filters binaries).
   ["detect-private-key"] = (Builtins.detect_private_key) {
     glob = "**/*"
     types = null
@@ -34,19 +44,18 @@ steps {
   }
   ["check-toml"] {
     glob = "**/*.toml"
-    depends = List("fix-byte-order-marker")
     cache = true
     check = preCommitCheck("check-toml")
   }
   ["check-json"] {
     glob = "**/*.json"
-    depends = List("fix-byte-order-marker")
     cache = true
     check = preCommitCheck("check-json")
   }
-  ["check-added-large-files"] = (Builtins.check_added_large_files) { allow_binary = true }
+  ["check-added-large-files"] = Builtins.check_added_large_files
   ["check-merge-conflict"] = Builtins.check_merge_conflict
-  ["check-case-conflict"] = (Builtins.check_case_conflict) { allow_binary = true }
+  ["check-case-conflict"] = Builtins.check_case_conflict
+  ["check-portable-filenames"] = Builtins.check_portable_filenames
   // Trailing whitespace can be intentional in strings or code examples; leave it to language formatters.
   ["end-of-file-fixer"] = Builtins.newlines
   ["mixed-line-ending"] {
@@ -85,22 +94,16 @@ steps {
   ["destroyed-symlinks"] = Builtins.destroyed_symlinks
   ["check-yaml"] {
     glob = List("**/*.yaml", "**/*.yml")
-    depends = List("fix-byte-order-marker")
     cache = true
     check = preCommitCheck("check-yaml")
   }
-  ["check-shebang-scripts-are-executable"] = (Builtins.check_shebang_scripts_are_executable) {
-    depends = List("fix-byte-order-marker")
-  }
-  ["check-executables-have-shebangs"] = (Builtins.check_executables_have_shebangs) {
-    depends = List("fix-byte-order-marker")
-  }
+  ["check-shebang-scripts-are-executable"] = Builtins.check_shebang_scripts_are_executable
+  ["check-executables-have-shebangs"] = Builtins.check_executables_have_shebangs
   // Language-aware formatters own whitespace; generated output is never formatted.
   ["prettier"] {
     depends = List("end-of-file-fixer", "mixed-line-ending", "fix-byte-order-marker")
     glob = List("**/*.mjs", "**/*.json", "**/*.md", "**/*.yaml", "**/*.yml")
     exclude = List("dist/**", "package-lock.json")
-    exclusive = true
     check = new CommandSpec {
       command = new Command {
         argv = List("./node_modules/.bin/prettier", "--check", "--", "{{files}}")
@@ -117,7 +120,6 @@ steps {
   ["stylua"] {
     depends = List("end-of-file-fixer", "mixed-line-ending", "fix-byte-order-marker")
     glob = "**/*.lua"
-    exclusive = true
     check = new CommandSpec {
       command = new Command {
         argv = List("stylua", "--check", "--", "{{files}}")
@@ -134,10 +136,10 @@ steps {
   ["ruff-check"] {
     depends = List("end-of-file-fixer", "mixed-line-ending", "fix-byte-order-marker")
     glob = "**/*.py"
-    exclusive = true
+    diagnostic_format = "rustc"
     check = new CommandSpec {
       command = new Command {
-        argv = List("uvx", "--from", "ruff==0.17.4", "ruff", "check", "--force-exclude", "--", "{{files}}")
+        argv = List("uvx", "--from", "ruff==0.17.4", "ruff", "check", "--no-fix", "--no-fix-only", "--force-exclude", "--", "{{files}}")
       }
       effect = "read"
     }
@@ -151,7 +153,6 @@ steps {
   ["ruff-format"] {
     depends = List("ruff-check")
     glob = "**/*.py"
-    exclusive = true
     check = new CommandSpec {
       command = new Command {
         argv = List("uvx", "--from", "ruff==0.17.4", "ruff", "format", "--check", "--force-exclude", "--", "{{files}}")
