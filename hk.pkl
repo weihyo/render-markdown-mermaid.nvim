@@ -1,4 +1,4 @@
-// Common file checks and language-aware formatters; requires uv, python3, stylua, and npm devDependencies.
+// Common file checks and language-aware formatters; requires uv, python3, and stylua.
 amends "hk:/Config.pkl"
 import "hk:/Builtins.pkl"
 
@@ -99,24 +99,7 @@ steps {
   }
   ["check-shebang-scripts-are-executable"] = Builtins.check_shebang_scripts_are_executable
   ["check-executables-have-shebangs"] = Builtins.check_executables_have_shebangs
-  // Language-aware formatters own whitespace; generated output is never formatted.
-  ["prettier"] {
-    depends = List("end-of-file-fixer", "mixed-line-ending", "fix-byte-order-marker")
-    glob = List("**/*.mjs", "**/*.json", "**/*.md", "**/*.yaml", "**/*.yml")
-    exclude = List("dist/**", "package-lock.json")
-    check = new CommandSpec {
-      command = new Command {
-        argv = List("./node_modules/.bin/prettier", "--check", "--", "{{files}}")
-      }
-      effect = "read"
-    }
-    fix = new CommandSpec {
-      command = new Command {
-        argv = List("./node_modules/.bin/prettier", "--write", "--", "{{files}}")
-      }
-      effect = "write"
-    }
-  }
+  // Language-aware formatters own whitespace.
   ["stylua"] {
     depends = List("end-of-file-fixer", "mixed-line-ending", "fix-byte-order-marker")
     glob = "**/*.lua"

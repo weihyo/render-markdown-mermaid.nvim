@@ -18,8 +18,8 @@ Closes #
 
 <!-- Commands run and key scenarios verified. -->
 
-- [ ] Required local gate passes (`npm run check`)
-- [ ] Prebuilt `dist/render.mjs` and `dist/THIRD_PARTY_LICENSES.txt` updated when bridge inputs change
+- [ ] Required local gate passes (`make check`)
+- [ ] Runtime changes pass `make integration terminal`; changes to the pinned Meruni module pass a fresh install
 
 ## Checklist
 

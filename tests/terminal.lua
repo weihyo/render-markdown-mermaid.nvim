@@ -40,7 +40,7 @@ vim.api.nvim_create_autocmd('VimEnter', {
             vim.fn.writefile({ vim.json.encode(report) }, vim.env.MERMAID_SCREEN_REPORT)
             vim.cmd('qa!')
         end
-        -- Wait on the actual screen rather than guessing Node conversion time.
+        -- Wait on the actual screen rather than guessing conversion time.
         local attempts = 0
         local function capture_preview()
             attempts = attempts + 1

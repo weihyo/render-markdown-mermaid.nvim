@@ -29,16 +29,11 @@ __pycache__/
 .coverage.*
 htmlcov/
 
-# Node.js 依赖和测试覆盖率产物。
+# 旧版本检出时已安装的本地依赖。
 node_modules/
-coverage/
-
-# 按项目实际情况补充构建产物目录，保留依赖锁文件。
 
 # Agent 协调账本只保留在本机。
 /.agent-coordination/
 
 # 本地生成的 Vimdoc 帮助标签。
 /doc/tags
-
-# dist/ 是随插件分发的预构建产物，必须保留在版本管理中。
