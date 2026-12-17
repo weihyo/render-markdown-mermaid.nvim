@@ -16,7 +16,7 @@ Maintain these repository-specific settings to match the project configuration; 
 - **Issue policy**: Optional; link an existing Issue with `Closes #<issue>` when one applies (no `.github/ISSUE_TEMPLATE/` configured).
 - **PR template**: `.github/PULL_REQUEST_TEMPLATE.md`
 - **Local gate**: `make check` after `make install`; also run `make integration terminal` when runtime rendering or terminal behavior changes
-- **Required CI checks**: None configured
+- **Required CI checks**: `Format and lint` and `Tests` across `ubuntu-latest` (Neovim `v0.11.5` / `render-markdown` `v8.14.0`, and Neovim `stable` / `render-markdown` `v8.15.0`), `macos-latest` (Neovim `stable` / `render-markdown` `v8.15.0`), and `windows-latest` (Neovim `v0.13.0` / `render-markdown` `v8.15.0`) in `.github/workflows/ci.yml`
 - **Merge strategy**: Rebase merge after rebasing onto `origin/main` and squashing branch commits locally (`gh pr merge "<pr>" --rebase --match-head-commit "<head-sha>"`)
 - **Commit convention**: Use the rules below; no Conventional Commits `type:` prefixes
 
@@ -107,11 +107,11 @@ If the branch has multiple intermediate commits for one goal, collapse them loca
 git push --force-with-lease origin HEAD
 ```
 
-Never use bare `--force`. If CI checks are configured on the repository, wait for all required checks on the latest rebased PR head `<head-sha>` and inspect failures with `gh run view "<run-id>" --log-failed`; never bypass failed, pending, or skipped checks.
+Never use bare `--force`. Wait for all required CI checks on the latest rebased PR head `<head-sha>`, including `Format and lint` and the full `Tests` matrix across Ubuntu, macOS, and Windows. A partial list of passing jobs is not a pass. Inspect failures with `gh run view "<run-id>" --log-failed`; never bypass failed, pending, or skipped required checks.
 
 ## 7. Merge when authorized
 
-Merge only on explicit user instruction; "merge when CI passes" authorizes waiting and then merging. Recheck Git status, active coordination sessions, that the branch is rebased onto latest `origin/main` with clean squashed commit(s), the PR head SHA, and any checks before merging. If another worker still depends on the branch or has unfinished PR changes, defer merge and cleanup without abandoning their work.
+Merge only on explicit user instruction; "merge when CI passes" authorizes waiting and then merging. Recheck Git status, active coordination sessions, that the branch is rebased onto latest `origin/main` with clean squashed commit(s), the PR head SHA, and CI before merging. If another worker still depends on the branch or has unfinished PR changes, defer merge and cleanup without abandoning their work.
 
 Merge using rebase merge (not GitHub `--squash` or `--merge`):
 
