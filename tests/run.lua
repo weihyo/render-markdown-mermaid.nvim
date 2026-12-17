@@ -1,16 +1,18 @@
 vim.opt.runtimepath:prepend(vim.fn.getcwd())
-for path in (vim.env.NVIM_TEST_RTP or ''):gmatch('[^:]+') do
+local separator = vim.fn.has('win32') == 1 and ';' or ':'
+for _, path in ipairs(vim.split(vim.env.NVIM_TEST_RTP or '', separator, { plain = true, trimempty = true })) do
     vim.opt.runtimepath:append(path)
 end
+vim.cmd('runtime plugin/render_markdown_mermaid.lua')
 
-local Renderer = require('render_markdown_mermaid.renderer')
 local fences_mod = require('render_markdown_mermaid.fences')
+local native = require('render_markdown_mermaid.native')
 local plugin = require('render_markdown_mermaid')
 local failures, passed = {}, 0
 local original_system = vim.system
 local original_api = package.loaded['render-markdown']
-local buffers, engines = {}, {}
-local workers, requests
+local buffers, restore_parse = {}, nil
+local request = 'flowchart LR; A[客户端] -->|请求| B[服务端]'
 
 local function equal(expected, actual)
     assert(vim.deep_equal(expected, actual), 'expected ' .. vim.inspect(expected) .. ', got ' .. vim.inspect(actual))
@@ -32,93 +34,57 @@ local function wait(predicate)
     assert(vim.wait(4000, predicate, 10), 'Timed out waiting for result')
 end
 
-local function mock_engine(opts)
-    workers = {}
-    requests = {}
-    vim.system = function(command, options, on_exit)
-        local proc = {
-            command = command,
-            options = options,
-            on_exit = on_exit,
-            killed = false,
-            eof = false,
-            written = {},
-        }
-        function proc:write(data)
-            if data == nil then
-                self.eof = true
-                if on_exit then
-                    on_exit({ code = 0, signal = 0, stdout = '', stderr = '' })
-                end
-                return
+local function fenced(...)
+    local lines = {}
+    for _, source in ipairs({ ... }) do
+        lines[#lines + 1] = '```mermaid'
+        vim.list_extend(lines, vim.split(source, '\n'))
+        vim.list_extend(lines, { '```', '' })
+    end
+    return lines
+end
+
+local function settled(buf)
+    wait(function()
+        local diagrams = plugin.info(buf).diagrams
+        for _, diagram in ipairs(diagrams) do
+            if diagram.status == 'queued' then
+                return false
             end
-            self.written[#self.written + 1] = data
-            local ok, decoded = pcall(vim.json.decode, vim.trim(data))
-            local req = {
-                worker = self,
-                id = ok and decoded.id or nil,
-                source = ok and decoded.source or data,
-                raw = data,
-            }
-            requests[#requests + 1] = req
         end
-        function proc:kill()
-            self.killed = true
-        end
-        workers[#workers + 1] = proc
-        return proc
-    end
-    local engine = Renderer.new(vim.tbl_extend('force', {
-        node = vim.v.progpath,
-        bridge = vim.fn.getcwd() .. '/dist/render.mjs',
-        timeout = 2000,
-        cache_size = 2,
-        max_concurrent = 2,
-        allow_warnings = false,
-    }, opts or {}))
-    engines[#engines + 1] = engine
-    return engine
+        return #diagrams > 0
+    end)
+    return plugin.info(buf).diagrams
 end
 
-local function request(engine, buf, sources)
-    engine:begin(buf)
-    local results = {}
-    for _, source in ipairs(sources) do
-        results[#results + 1] = engine:get(buf, source)
+-- Keep a reference to each real handle to distinguish explicit close() from GC.
+local function observe_parses()
+    local module = native.load()
+    local parse, calls = module.parse, {}
+    module.parse = function(source)
+        local diagram = parse(source)
+        calls[#calls + 1] = { source = source, diagram = diagram }
+        return diagram
     end
-    engine:finish(buf)
-    return results
-end
-
-local function complete(req, payload)
-    if payload and payload.raw_stdout ~= nil then
-        req.worker.options.stdout(nil, payload.raw_stdout)
-    elseif payload and payload.exit then
-        if payload.stderr and req.worker.options.stderr then
-            req.worker.options.stderr(nil, payload.stderr)
-        end
-        req.worker.on_exit(payload.exit)
-    else
-        local response = vim.tbl_extend('force', {
-            id = req.id,
-            ok = true,
-            lines = { '图' },
-            spans = { { { '图', 'text' } } },
-            warnings = {},
-        }, payload or {})
-        req.worker.options.stdout(nil, vim.json.encode(response) .. '\n')
+    restore_parse = function()
+        module.parse = parse
     end
-    vim.wait(30, function()
-        return false
-    end, 5)
+    return calls
 end
 
 local function test(name, run)
+    plugin.setup()
+    package.loaded['render-markdown'] = {
+        get = function()
+            return false
+        end,
+        render = function() end,
+    }
     local ok, err = xpcall(run, debug.traceback)
-    for _, engine in ipairs(engines) do
-        engine:dispose()
+    if restore_parse then
+        restore_parse()
+        restore_parse = nil
     end
-    engines = {}
     for _, buf in ipairs(buffers) do
         if vim.api.nvim_buf_is_valid(buf) then
             vim.api.nvim_buf_delete(buf, { force = true })
@@ -190,365 +156,293 @@ test('only unindented top-level closed Mermaid fences (case-insensitive) are ext
     equal('graph TD\n C-->D', extracted[2].source)
 end)
 
-test('duplicate requests and edits outside a diagram reuse conversions', function()
-    local engine = mock_engine()
-    local buf = buffer({ 'text' })
-    request(engine, buf, { 'A', 'A' })
-    equal(1, #requests)
-    complete(requests[1])
-    vim.api.nvim_buf_set_lines(buf, 0, 1, false, { 'new text', 'more text' })
-    equal('ready', request(engine, buf, { 'A' })[1].status)
-    equal(1, #requests)
-end)
-
-test('removed fences and detached buffers reject late callbacks', function()
-    local engine = mock_engine()
-    local buf = buffer()
-    request(engine, buf, { 'old' })
-    request(engine, buf, { 'new' })
-    assert(workers[1].killed)
-    complete(requests[1])
-    assert(not engine.cache.old)
-    vim.api.nvim_buf_delete(buf, { force = true })
-    assert(workers[2].killed)
-    complete(requests[2])
-    assert(not engine.buffers[buf])
-    assert(not engine.cache.new)
-end)
-
-test('conversion concurrency is bounded and sequential work reuses pooled workers', function()
-    local engine = mock_engine({ max_concurrent = 1 })
-    local buf = buffer()
-    request(engine, buf, { 'A', 'B', 'C' })
-    equal(1, #requests)
-    equal(1, #workers)
-    complete(requests[1])
-    equal(2, #requests)
-    equal(1, #workers)
-    complete(requests[2])
-    equal(3, #requests)
-    equal(1, #workers)
-    complete(requests[3])
-    for _, result in ipairs(request(engine, buf, { 'A', 'B', 'C' })) do
-        equal('ready', result.status)
+test('Meruni never downloads on parse or installs a corrupt response', function()
+    local stdpath = vim.fn.stdpath
+    local data = vim.fn.tempname()
+    local download
+    vim.fn.stdpath = function(kind)
+        return kind == 'data' and data or stdpath(kind)
     end
-    equal(2, vim.tbl_count(engine.cache))
-    equal(3, #requests)
-    equal(1, #workers)
-end)
-
-test('worker timeout and unexpected exit kill and recover cleanly on next conversion', function()
-    local engine = mock_engine({ timeout = 40, max_concurrent = 1 })
-    local buf = buffer()
-    request(engine, buf, { 'slow' })
-    equal(1, #workers)
-    wait(function()
-        return engine.cache.slow ~= nil
-    end)
-    assert(workers[1].killed)
-    equal('error', engine.cache.slow.result.status)
-    assert(engine.cache.slow.result.message:find('timed out'), engine.cache.slow.result.message)
-
-    request(engine, buf, { 'crash' })
-    equal(2, #workers)
-    complete(requests[2], { exit = { code = 1, signal = 0 }, stderr = 'boom' })
-    equal('error', engine.cache.crash.result.status)
-    assert(engine.cache.crash.result.message:find('boom'), engine.cache.crash.result.message)
-
-    request(engine, buf, { 'healthy' })
-    equal(3, #workers)
-    complete(requests[3])
-    equal('ready', request(engine, buf, { 'healthy' })[1].status)
-end)
-
-test('warnings, malformed payloads, and bridge errors are cached failures with snippets', function()
-    local cases = {
-        {
-            payload = { lines = { 'partial' }, spans = { { { 'partial', 'text' } } }, warnings = { 'unknown stmt' } },
-            match = 'warnings',
-        },
-        {
-            payload = { lines = { 1 }, warnings = {} },
-            match = 'Invalid bridge',
-        },
-        {
-            payload = { lines = { '\27[31m' }, warnings = {} },
-            match = 'Invalid bridge',
-        },
-        {
-            payload = { raw_stdout = 'unexpected noise\n' },
-            match = 'got: unexpected noise',
-        },
-        {
-            payload = { ok = false, error = 'Unsupported Mermaid diagram' },
-            match = 'Unsupported Mermaid',
-        },
-    }
-    for _, case in ipairs(cases) do
-        local engine = mock_engine()
-        local buf = buffer()
-        request(engine, buf, { 'bad' })
-        complete(requests[1], case.payload)
-        local result = request(engine, buf, { 'bad' })[1]
-        equal('error', result.status)
-        assert(result.message:find(case.match, 1, true), result.message)
-        equal(1, #requests)
+    vim.system = function(command, ...)
+        if command[1] ~= 'curl' and command[1] ~= 'curl.exe' then
+            return original_system(command, ...)
+        end
+        for i, arg in ipairs(command) do
+            if arg == '--output' then
+                download = command[i + 1]
+                assert(vim.startswith(vim.fs.normalize(download), vim.fs.normalize(data) .. '/'))
+                assert(vim.fn.writefile({ 'not a LuaJIT module' }, download) == 0)
+            end
+        end
+        return {
+            wait = function()
+                return { code = 0 }
+            end,
+        }
     end
+    local ok, err = xpcall(function()
+        local buf = buffer({ '```mermaid', 'graph LR', ' A-->B', '```' })
+        equal({}, plugin.parse(context(buf)))
+        wait(function()
+            return plugin.info(buf).diagrams[1].status == 'error'
+        end)
+        assert(plugin.info(buf).diagrams[1].message:find(':MeruniInstall'))
+        equal(nil, download)
+        local installed, message = pcall(plugin.install)
+        assert(not installed and message:find('SHA-256 mismatch', 1, true), tostring(message))
+        equal({}, vim.fn.readdir(vim.fs.dirname(download)))
+    end, debug.traceback)
+    vim.fn.stdpath = stdpath
+    vim.fn.delete(data, 'rf')
+    assert(ok, err)
 end)
 
-test('allow_warnings renders partial output while preserving warnings in info', function()
-    local engine = mock_engine({ allow_warnings = true })
-    local buf = buffer()
-    local state = engine:begin(buf, 80)
-    state.report[#state.report + 1] = { row = 4, source = 'warned' }
-    engine:get(buf, 'warned')
-    engine:finish(buf)
-    complete(requests[1], {
-        lines = { 'BOX' },
-        spans = { { { 'BOX', 'border' } } },
-        warnings = { 'dropped statement' },
-    })
-    local info = engine:info(buf)
-    equal('ready', info.diagrams[1].status)
-    equal({ 'dropped statement' }, info.diagrams[1].warnings)
-    equal(3, info.diagrams[1].width)
-    equal(80, info.diagrams[1].available_width)
-end)
+test('unchanged and duplicate fences reuse one diagram across buffers and widths', function()
+    local calls = observe_parses()
+    local buf = buffer(fenced(request, request))
+    vim.api.nvim_set_current_buf(buf)
+    local source = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+    local ctx = context(buf)
+    ctx.last = nil
+    equal({}, plugin.parse(ctx))
+    equal('ready', settled(buf)[1].status)
+    local marks = plugin.parse(ctx)
+    equal(2, #marks)
+    equal(0, marks[1].start_row)
+    equal(4, marks[2].start_row)
+    equal(source, vim.api.nvim_buf_get_lines(buf, 0, -1, false))
+    vim.api.nvim_buf_set_lines(buf, 0, 0, false, { 'Prose', '' })
+    equal(2, plugin.parse(context(buf))[1].start_row)
+    equal(1, #plugin.parse(context(buffer(fenced(request)))))
 
-test('missing executable and bridge are actionable failures without spawning', function()
-    for _, opts in ipairs({ { node = '/missing/node' }, { bridge = '/missing/render.mjs' } }) do
-        local engine = mock_engine(opts)
-        local buf = buffer()
-        request(engine, buf, { 'A' })
-        local result = request(engine, buf, { 'A' })[1]
-        equal('error', result.status)
-        assert(result.message:find('not found'))
-        equal(0, #workers)
+    local float = vim.api.nvim_open_win(buf, false, { relative = 'editor', row = 1, col = 1, width = 8, height = 4 })
+    equal(2, #plugin.parse(context(buf)))
+    vim.api.nvim_win_close(float, true)
+    vim.cmd('vsplit')
+    for _, width in ipairs({ 26, 25, 27 }) do
+        vim.api.nvim_win_set_width(0, width)
+        plugin.parse(context(buf))
+        local info = settled(buf)
+        equal(width == 25 and 'too_wide' or 'ready', info[1].status)
+        equal(width, info[1].available_width)
+        local current = plugin.parse(context(buf))
+        if width == 25 then
+            equal({}, current)
+            assert(plugin.format_info(plugin.info(buf)):find('too_wide'))
+        else
+            equal(2, #current)
+            equal(width, info[1].width)
+        end
     end
+    vim.cmd('close')
+    equal(1, #calls)
 end)
 
-test('content cache evicts least recently used results and shares across buffers', function()
-    local engine = mock_engine()
-    local first, second = buffer(), buffer()
-    request(engine, first, { 'A' })
-    complete(requests[1])
-    request(engine, first, { 'B' })
-    complete(requests[2])
-    equal('ready', request(engine, second, { 'A' })[1].status)
-    request(engine, first, { 'C' })
-    complete(requests[3])
-    assert(engine.cache.A)
-    assert(not engine.cache.B)
-    assert(engine.cache.C)
-end)
-
-test('visible viewport fences are prioritized ahead of off-screen fences', function()
-    local engine = mock_engine({ max_concurrent = 1 })
-    local lines = {}
-    for i = 1, 120 do
-        lines[i] = 'line ' .. i
+test('LRU eviction and setup close diagrams without invalidating displayed frames', function()
+    plugin.setup({ cache_size = 2 })
+    local calls = observe_parses()
+    local function render(source)
+        local buf = buffer(fenced(source))
+        plugin.parse(context(buf))
+        equal('ready', settled(buf)[1].status)
+        return buf
     end
+    render(request)
+    local second = render('graph LR; C-->D')
+    render(request)
+    render('graph LR; E-->F')
+    equal(3, #calls)
+    equal('invalid_argument', calls[2].diagram:render().error.code)
+    equal(1, #plugin.parse(context(second)))
+    assert(not calls[1].diagram:render().error)
+    plugin.setup()
+    equal('invalid_argument', calls[1].diagram:render().error.code)
+    equal('invalid_argument', calls[3].diagram:render().error.code)
+end)
+
+test('superseded, detached and disposed requests never reach Meruni', function()
+    local calls = observe_parses()
+    local buf = buffer(fenced('graph LR; A-->B'))
+    plugin.parse(context(buf))
+    plugin.setup()
+    plugin.parse(context(buf))
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, { 'Removed' })
+    equal({}, plugin.parse(context(buf)))
+    local detached = buffer(fenced('graph LR; A-->C'))
+    plugin.parse(context(detached))
+    vim.api.nvim_buf_delete(detached, { force = true })
+    local keep = buffer(fenced(request))
+    plugin.parse(context(keep))
+    equal('ready', settled(keep)[1].status)
+    equal({}, plugin.info(buf).diagrams)
+    equal({}, plugin.info(detached).diagrams)
+    equal(1, #calls)
+    equal(request, calls[1].source)
+end)
+
+test('visible fences go first even when the same source occurs off-screen', function()
+    local calls = observe_parses()
+    local lines = fenced('graph LR; A-->B', request)
+    for i = 1, 100 do
+        lines[#lines + 1] = 'line ' .. i
+    end
+    lines[#lines + 1] = ''
+    vim.list_extend(lines, fenced(request))
     local buf = buffer(lines)
     vim.api.nvim_set_current_buf(buf)
-    vim.api.nvim_win_set_cursor(0, { 110, 0 })
+    vim.api.nvim_win_set_cursor(0, { #lines - 2, 0 })
     vim.cmd('normal! zz')
-
-    local state = engine:begin(buf, 80)
-    state.report[#state.report + 1] = { row = 1, source = 'top_offscreen' }
-    engine:get(buf, 'top_offscreen')
-    state.report[#state.report + 1] = { row = 108, source = 'visible_fence' }
-    engine:get(buf, 'visible_fence')
-    engine:finish(buf)
-
-    equal(1, #requests)
-    equal('visible_fence', requests[1].source)
-    complete(requests[1])
-    equal(2, #requests)
-    equal('top_offscreen', requests[2].source)
+    plugin.parse(context(buf))
+    equal(3, #settled(buf))
+    equal(2, #calls)
+    equal(request, calls[1].source)
 end)
 
-test('public refresh retries until a handler parse acknowledges the result', function()
-    local engine = mock_engine()
-    local buf = vim.api.nvim_get_current_buf()
-    local render_calls = 0
+test('invalid input and resource limits fall back without suppressing later diagrams', function()
+    local calls = observe_parses()
+    local buf = buffer(fenced('flowchart LR\nA -->', 'graph LR; A[' .. string.rep('x', 4096) .. ']', request))
+    plugin.parse(context(buf))
+    local info = settled(buf)
+    equal('error', info[1].status)
+    assert(info[1].message:find('invalid_syntax') and info[1].message:find('endpoint'))
+    equal('error', info[2].status)
+    assert(info[2].message:find('input_bytes') and info[2].message:find('4096'))
+    equal('ready', info[3].status)
+    equal(1, #plugin.parse(context(buf)))
+    equal(3, #calls)
+end)
+
+test('the MCP fixture preserves subgraphs, labels and bidirectional edges', function()
+    local columns = vim.o.columns
+    vim.o.columns = 120
+    local source = table.concat(vim.fn.readfile('tests/fixtures/mcp.mmd'), '\n')
+    local buf = buffer(fenced(source))
+    plugin.parse(context(buf))
+    equal('ready', settled(buf)[1].status)
+    local mark = plugin.parse(context(buf))[1]
+    vim.o.columns = columns
+    local lines = {}
+    for i, row in ipairs(mark.opts.virt_lines) do
+        local chunks = {}
+        for j, chunk in ipairs(row) do
+            chunks[j] = chunk[1]
+        end
+        lines[i] = table.concat(chunks)
+    end
+    local text = table.concat(lines, '\n')
+    for _, label in ipairs({
+        'Server 1',
+        'Server 2',
+        'Server 3',
+        'Resource A',
+        'Resource B',
+        'Resource C',
+        'Host',
+        'Local machine',
+        'Internet',
+        '◄',
+        '▶',
+    }) do
+        assert(text:find(label, 1, true), label)
+    end
+end)
+
+test('refresh retries stop when the public handler acknowledges completion', function()
+    local buf = buffer(fenced(request))
+    vim.api.nvim_set_current_buf(buf)
+    local renders = 0
     package.loaded['render-markdown'] = {
-        get = function()
-            return true
+        get = function(target)
+            return target == buf
         end,
-        render = function()
-            render_calls = render_calls + 1
-            if render_calls == 3 then
-                request(engine, buf, { 'A' })
+        render = function(args)
+            equal(buf, args.buf)
+            renders = renders + 1
+            if renders == 3 then
+                equal(1, #plugin.parse(context(buf)))
             end
         end,
     }
-    request(engine, buf, { 'A' })
-    complete(requests[1])
+    plugin.parse(context(buf))
     wait(function()
-        return render_calls == 3
+        return renders == 3
     end)
     vim.wait(300, function()
-        return false
+        return renders > 3
     end, 10)
-    equal(3, render_calls)
+    equal(3, renders)
 end)
 
-test('per-buffer api.get(buf) false stops retries without calling render', function()
-    local engine = mock_engine()
-    local buf = vim.api.nvim_get_current_buf()
-    local get_arg, render_calls = nil, 0
-    package.loaded['render-markdown'] = {
-        get = function(arg)
-            get_arg = arg
-            return false
-        end,
-        render = function()
-            render_calls = render_calls + 1
-        end,
-    }
-    request(engine, buf, { 'A' })
-    complete(requests[1])
-    wait(function()
-        return engine.buffers[buf].refresh == nil
-    end)
-    equal(buf, get_arg)
-    equal(0, render_calls)
-    equal(true, engine.buffers[buf].needs_refresh)
-end)
-
-test('non-rendering buffers stop refresh retries without a false conversion error', function()
-    local engine = mock_engine()
-    local buf = vim.api.nvim_get_current_buf()
-    local render_calls = 0
-    package.loaded['render-markdown'] = {
-        get = function()
-            return true
-        end,
-        render = function()
-            render_calls = render_calls + 1
-        end,
-    }
-    request(engine, buf, { 'A' })
-    complete(requests[1])
-    wait(function()
-        return engine.buffers[buf].refresh == nil
-    end)
-    equal(7, render_calls)
-    equal(nil, engine.buffers[buf].refresh_error)
-    equal(true, engine.buffers[buf].needs_refresh)
-    equal('ready', request(engine, buf, { 'A' })[1].status)
-end)
-
-test('retry recovers cached failures, preserves custom options, and disposed renderers reject callbacks', function()
-    local node = vim.fn.tempname()
-    local spawns = 0
-    vim.system = function(...)
-        spawns = spawns + 1
-        return original_system(...)
-    end
-    local buf = buffer({ '```mermaid', 'graph LR', ' A[Recovered]-->B[Preview]', '```' })
+test('unacknowledged requests stop retrying and recover on window entry', function()
+    local buf = buffer(fenced(request))
     vim.api.nvim_set_current_buf(buf)
+    local renders, visible, marks = 0, false, nil
     package.loaded['render-markdown'] = {
         get = function()
             return true
         end,
         render = function()
-            plugin.parse(context(buf))
+            renders = renders + 1
+            if visible then
+                marks = plugin.parse(context(buf))
+            end
         end,
     }
-    plugin.setup({
-        node = node,
-        allow_warnings = true,
-        highlights = { border = 'Special' },
-    })
-    plugin.parse(context(buf))
-    equal('error', plugin.info(buf).diagrams[1].status)
-    equal(0, spawns)
-    assert(vim.uv.fs_symlink(vim.fn.exepath('node'), node))
-    local ok, err = xpcall(function()
-        vim.cmd('MermaidPreviewRetry')
-        wait(function()
-            return plugin.info(buf).diagrams[1] and plugin.info(buf).diagrams[1].status == 'ready'
-        end)
-        local cfg = plugin.config()
-        equal(true, cfg.allow_warnings)
-        equal('Special', cfg.highlights.border)
-        local marks = plugin.parse(context(buf))
-        equal(1, #marks)
-        equal(1, spawns)
-        assert(vim.inspect(marks[1].opts.virt_lines):find('Special'), 'Custom highlight was lost on retry')
-    end, debug.traceback)
-    vim.uv.fs_unlink(node)
-    assert(ok, err)
 
-    local engine = mock_engine()
-    request(engine, buf, { 'old' })
-    engine:dispose()
-    assert(workers[1].killed)
-    complete(requests[1])
-    equal({}, engine.cache)
+    -- Drain the retry sequence without sleeping through its backoff.
+    local defer, pending = vim.defer_fn, {}
+    vim.defer_fn = function(callback)
+        pending[#pending + 1] = callback
+    end
+    local ok, err = xpcall(function()
+        plugin.parse(context(buf))
+        equal('ready', settled(buf)[1].status)
+        while #pending > 0 and renders < 20 do
+            table.remove(pending, 1)()
+        end
+        assert(renders > 1 and #pending == 0, 'refresh retries did not stop')
+        equal(nil, plugin.info(buf).refresh_error)
+    end, debug.traceback)
+    vim.defer_fn = defer
+    assert(ok, err)
+    visible = true
+    vim.schedule(function()
+        vim.api.nvim_exec_autocmds('WinEnter', { buffer = buf })
+    end)
+    wait(function()
+        return marks and #marks == 1
+    end)
 end)
 
-test(
-    'real bridge emits semantic highlights, handles narrow splits, ignores floating windows, and tolerates omitted ctx.last',
-    function()
-        local spawns = 0
-        vim.system = function(...)
-            spawns = spawns + 1
-            return original_system(...)
-        end
-        plugin.setup()
-        local buf = buffer({ '# Test', '', '```mermaid', 'graph LR', ' A[Server] <--> B[Resource]', '```', '', 'End' })
-        vim.api.nvim_set_current_buf(buf)
-        local before = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
-        local ctx_no_last = { buf = buf, root = context(buf).root }
-        equal({}, plugin.parse(ctx_no_last))
-        wait(function()
-            return plugin.info(buf).diagrams[1].status == 'ready'
-        end)
-        local marks = plugin.parse(ctx_no_last)
-        equal(1, #marks)
-        equal(2, marks[1].start_row)
-        local inspected = vim.inspect(marks[1].opts.virt_lines)
-        assert(inspected:find('Server'))
-        assert(inspected:find('RenderMarkdownMermaidBorder'))
-        assert(inspected:find('RenderMarkdownMermaidText'))
-        assert(inspected:find('RenderMarkdownMermaidEdge'))
-        equal(before, vim.api.nvim_buf_get_lines(buf, 0, -1, false))
+test('disabled previews stay disabled; explicit retry preserves custom highlights', function()
+    local buf = buffer(fenced(request))
+    vim.api.nvim_set_current_buf(buf)
+    local enabled, checked, marks = false, false, nil
+    package.loaded['render-markdown'] = {
+        get = function(target)
+            checked = target == buf
+            return enabled
+        end,
+        render = function()
+            marks = plugin.parse(context(buf))
+        end,
+    }
+    plugin.setup({ highlights = { edgeLabel = 'Special' }, allow_warnings = true })
+    plugin.parse(context(buf))
+    wait(function()
+        return checked
+    end)
+    equal(nil, marks)
+    enabled = true
+    vim.cmd('MermaidPreviewRetry')
+    wait(function()
+        return marks and #marks == 1
+    end)
+    assert(vim.inspect(marks[1].opts.virt_lines):find('Special'))
+    equal(true, plugin.config().allow_warnings)
+end)
 
-        -- Floating window displaying the same buffer must not shrink available width.
-        local float_win = vim.api.nvim_open_win(buf, false, {
-            relative = 'editor',
-            row = 1,
-            col = 1,
-            width = 10,
-            height = 5,
-        })
-        equal(1, #plugin.parse(context(buf)))
-        vim.api.nvim_win_close(float_win, true)
-
-        vim.api.nvim_buf_set_lines(buf, 0, 0, false, { 'Extra paragraph', '' })
-        marks = plugin.parse(context(buf))
-        equal(4, marks[1].start_row)
-        equal(1, spawns)
-        vim.cmd('vsplit')
-        local narrow = vim.api.nvim_get_current_win()
-        vim.api.nvim_win_set_width(narrow, 12)
-        equal({}, plugin.parse(context(buf)))
-        local info = plugin.info(buf)
-        equal('too_wide', info.diagrams[1].status)
-        assert(info.diagrams[1].message:find('exceeds available window width'), info.diagrams[1].message)
-        assert(plugin.format_info(info):find('too_wide'), plugin.format_info(info))
-        vim.cmd('close')
-        equal(1, #plugin.parse(context(buf)))
-        equal(1, spawns)
-        vim.api.nvim_buf_set_lines(buf, 0, -1, false, { 'No diagram' })
-        equal({}, plugin.parse(context(buf)))
-        equal({}, plugin.info(buf).diagrams)
-    end
-)
-
-test('healthcheck validates runtime and bridge smoke test without errors', function()
+test('healthcheck validates Meruni loading and rendering without errors', function()
     local errors, oks = {}, {}
     local original_health = vim.health
     vim.health = {
@@ -572,7 +466,7 @@ test('healthcheck validates runtime and bridge smoke test without errors', funct
     vim.health = original_health
     assert(ok, err)
     equal({}, errors)
-    assert(vim.tbl_contains(oks, 'Prebuilt bridge smoke test passed'), vim.inspect(oks))
+    assert(table.concat(oks, ' '):find('LuaJIT smoke test passed'), vim.inspect(oks))
 end)
 
 if #failures > 0 then

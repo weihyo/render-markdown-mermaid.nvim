@@ -2,32 +2,28 @@
 
 ## Scope
 
-This standalone Neovim plugin connects render-markdown.nvim custom handlers to lovely-mermaid. It returns marks; render-markdown owns extmark creation, cleanup, modes, and toggles. Do not call render-markdown.setup from plugin code or import its private modules.
+This plugin returns marks from a render-markdown.nvim custom handler. Meruni owns Mermaid parsing and Unicode layout. render-markdown.nvim owns extmarks, modes and toggles. Do not call its setup from plugin code, import private modules, or replace glyphs in Meruni's output.
 
 ## Runtime contract
 
-- Require Neovim >= 0.11.5, Node >= 22, render-markdown.nvim >= 8.14.0, and the Markdown Tree-sitter parser.
-- Render unindented, closed, top-level Mermaid fences (case-insensitive info string) in top-level Markdown trees, including top-level Markdown injections inside non-Markdown host filetypes. Keep source text unchanged.
-- Errors, timeouts, diagrams wider than the narrowest non-floating window in the current tab, and (unless `allow_warnings = true`) warnings fall back to source. Map semantic roles from lovely-mermaid `styled` spans onto configurable highlight groups. Query reasons through info/health; do not notify on every parse.
-- Cache conversions by source, not buffer changedtick or fence position. Configuration changes dispose active workers and invalidate cached results.
-- Deduplicate jobs per buffer/source, prioritize visible viewport fences, bound per-buffer concurrency, reuse pooled on-demand `--worker` Node processes with idle shutdown and per-request timeouts, and reject callbacks after removal, detach, or setup.
-- Use public render requests (`api.get(buf)` and `api.render({ buf = buf })`) with bounded retries until parse acknowledges asynchronous completion, and recover on `BufWinEnter`/`WinEnter`/`ModeChanged` when completion happens while hidden, in a non-rendering mode, or across tabs of different width. Do not patch upstream debounce state.
-- No network access or dependency installation during rendering.
+- Require Neovim >= 0.11.5 with LuaJIT, render-markdown.nvim >= 8.14.0, and the Markdown Tree-sitter parser.
+- Render unindented, closed, top-level Mermaid fences (case-insensitive info string) in top-level Markdown trees, including Markdown injections in non-Markdown host filetypes. Do not change source text.
+- Lay out for the narrowest non-floating window in the current tab. Map UTF-8 byte ranges and roles to highlight chunks. If the diagram does not fit, including Neovim's display width, keep the source. Do the same for errors and, unless `allow_warnings = true`, diagnostics. Report reasons through info/health, not notifications on every parse.
+- Cache parsed diagrams by source and layout results by width. Only the shared LRU owns native handles. Close them on eviction and disposal. Live buffers may keep independent Lua results.
+- Deduplicate sources and process visible fences first. Schedule bounded batches after the handler returns; never apply stale work after edits, detach or setup. A native call is synchronous and subject to Meruni's resource limits.
+- Use only public render requests (`api.get(buf)` and `api.render({ buf = buf })`) with bounded retries until parse acknowledges completion. Recover on `BufWinEnter`/`WinEnter`/`ModeChanged` after hidden buffers, non-rendering modes or tabs of different widths.
 
 ## Distribution
 
-Commit bridge source, exact dependency lockfile, prebuilt `dist/render.mjs`, and `dist/THIRD_PARTY_LICENSES.txt` together. End users do not need npm or a build hook. Build with esbuild, not tooling from a personal configuration repository. Do not apply output-wide arrow replacements: lovely-mermaid owns structural glyphs.
+Only an explicit installation may download a module. Pin the release and all platform SHA-256 values together in `lua/render_markdown_mermaid/native.lua`. Verify the staged download before replacing a file and verify again before loading by absolute path. Do not change `package.cpath` or load a standalone Lua 5.4 module. Do not commit native binaries. Keep the corresponding Meruni license notices with any redistribution.
 
 ## Checks
 
-Contributor setup requires hk >= 2.17.0, uv, Python 3, and StyLua in addition to Node. Run `npm ci` and `hk install`. Formatting and common file checks are declared in `hk.pkl`: Prettier handles JavaScript/JSON/Markdown/YAML, StyLua handles Lua, and pinned Ruff handles Python linting and formatting. Preserve Markdown prose wrapping and embedded code examples; do not format generated `dist/` or the npm lockfile.
+- Contributor tools: Make, hk >= 2.17.0, uv, Python 3 and StyLua. Run `hk install` for the local hook. Use `make install` to install the pinned Meruni module for the test Neovim.
+- Run `make check` for read-only repository checks and Lua tests. Use `hk fix --all --no-stage` separately; review changes and stage manually. Preserve Markdown prose wrapping. Do not rely on personal configuration repositories.
+- For runtime changes, set `NVIM_TEST_RTP` to a render-markdown.nvim checkout and run `make integration terminal` on macOS/Linux. Use `NVIM` to select a Neovim executable. Test long-debounce refresh separately from zero-debounce toggle tests. The Python terminal suite verifies real cells, Chinese footers, toggles, insert mode and unchanged source.
+- CI covers Linux, macOS and Windows with the published LuaJIT module. The PTY test is Unix-only. Before distribution, verify the minimum supported Neovim and render-markdown versions and a fresh install. Report only platforms actually tested.
 
-Use `npm run format` to fix eligible tracked and untracked files without staging, and `npm run format:check` for read-only checks. `npm run check` includes these checks, prebuilt verification, and tests. The pre-commit hook fixes files but stops after changes; review the diff and stage it manually. Tests require a Markdown parser on runtimepath. Extra dependency directories can be supplied through colon-separated `NVIM_TEST_RTP`.
+## Contribution workflow
 
-Run `npm run test:integration` with render-markdown on runtimepath. The suite separates asynchronous refresh under a long debounce from toggle tests with debounce zero, because upstream can drop native toggle requests inside its throttle window. Run `npm run test:terminal` on macOS/Linux for real terminal cells, Chinese footer, toggles, insert mode, and unchanged source. This uses Python 3's standard library, not a personal test harness.
-
-GitHub Actions (`.github/workflows/ci.yml`) runs formatting, linting, `check:dist`, and the bridge/Lua/integration/terminal suites across Linux and macOS without `node_modules`. Before distribution, verify the minimum supported Neovim/Node versions, the exact render-markdown minimum release, an installation without node_modules, and reproducible prebuilt output. Do not claim Linux or terminal/font coverage from macOS-only tests.
-
-## Contribution Workflow
-
-Follow [contribution-flow](.agents/skills/contribution-flow/SKILL.md) for branches, commits, PRs, pre-merge squash-rebase, and merge authorization.
+Follow [contribution-flow](.agents/skills/contribution-flow/SKILL.md) for branches, commits, PRs, pre-merge squash-rebase and merge authorization.

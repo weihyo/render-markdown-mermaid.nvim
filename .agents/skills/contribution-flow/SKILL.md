@@ -15,7 +15,7 @@ Maintain these repository-specific settings to match the project configuration; 
 - **Language**: English
 - **Issue policy**: Optional; link an existing Issue with `Closes #<issue>` when one applies (no `.github/ISSUE_TEMPLATE/` configured).
 - **PR template**: `.github/PULL_REQUEST_TEMPLATE.md`
-- **Local gate**: `npm run check` (`npm run format:check`, `npm run check:dist`, and `npm test`, which includes `hk check --all --check`); run `npm run test:integration` and `npm run test:terminal` when runtime rendering or terminal behavior changes
+- **Local gate**: `make check` after `make install`; also run `make integration terminal` when runtime rendering or terminal behavior changes
 - **Required CI checks**: None configured
 - **Merge strategy**: Rebase merge after rebasing onto `origin/main` and squashing branch commits locally (`gh pr merge "<pr>" --rebase --match-head-commit "<head-sha>"`)
 - **Commit convention**: Use the rules below; no Conventional Commits `type:` prefixes
@@ -26,7 +26,7 @@ Apply these rules to final branch commits and PR titles (because merges use `--r
 
 - **No `type:` prefix**: Do not use Conventional Commits prefixes (`feat:`, `fix:`, `chore:`, etc.). A single change often spans implementation, refactoring, tests, and docs, so one type distorts the summary.
 - **Subject**: Write one imperative sentence describing the observable outcome, not the action, with no trailing period. Write `Fall back to source when diagram exceeds window width`, not `fix width`; never use vague titles such as `update`, `wip`, or `fix bug`. Use English.
-- **Length and area**: Keep the subject within about 70 characters. Add an `area: ` prefix (such as `bridge: `, `lua: `, or `dist: `) only when the change is focused on one subsystem and needs disambiguation from other areas.
+- **Length and area**: Keep the subject within about 70 characters. Add an `area: ` prefix (such as `lua: `, `tests: `, or `docs: `) only when the change is focused on one subsystem and needs disambiguation from other areas.
 - **Body**: Explain why the change is needed and any constraints users or maintainers need to know. Include a body only when the subject cannot convey the motivation or the change is substantial; write 2 to 5 sentences or bullets without listing every file or restating the diff.
 - **Audience**: Write for a reader who has not seen the conversation. Omit investigation history, discarded approaches, intermediate edits, tool usage, and local commands. State actual constraints directly instead of backward-looking phrases such as "preserve existing behavior".
 - **Atomicity**: Keep one verifiable goal per final commit, with implementation, tests, and docs together. Separate unrelated changes—especially template syncs, dependency upgrades, and releases. Each final commit must pass repository checks and revert cleanly on its own.
@@ -59,10 +59,10 @@ git checkout main && git pull --ff-only &&
 Follow `AGENTS.md` and run the local verification gate:
 
 ```sh
-npm run check
+make check
 ```
 
-Run `npm run test:integration` and `npm run test:terminal` when rendering or terminal behavior changes. Commit bridge source, lockfile, prebuilt `dist/render.mjs`, and `dist/THIRD_PARTY_LICENSES.txt` together whenever bundle inputs change. In shared worktrees, all included workers must finish their paths before combined verification and staging.
+Run `make integration terminal` when rendering or terminal behavior changes. Verify a fresh installation when the pinned Meruni release changes. In shared worktrees, all included workers must finish their paths before combined verification and staging.
 
 ## 4. Commit
 

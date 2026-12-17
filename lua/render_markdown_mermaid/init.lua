@@ -7,16 +7,13 @@
 ---@field none? string Highlight group for blank/filler cells
 
 ---@class RenderMarkdownMermaidOptions
----@field node? string Node executable name or path (default: `'node'`)
----@field timeout? integer Milliseconds allowed per conversion (default: `2000`)
 ---@field cache_size? integer Maximum cached conversion entries (default: `128`)
----@field max_concurrent? integer Maximum active conversions per buffer (default: `2`)
----@field allow_warnings? boolean Render partial diagrams when lovely-mermaid emits warnings (default: `false`)
+---@field allow_warnings? boolean Render diagrams with warnings (default: `false`)
 ---@field highlights? RenderMarkdownMermaidHighlights Highlight groups per semantic role
 
 ---@class RenderMarkdownMermaidDiagramInfo
 ---@field row integer 1-based line number of the opening fence
----@field status 'queued'|'running'|'ready'|'too_wide'|'error'
+---@field status 'queued'|'ready'|'too_wide'|'error'
 ---@field message? string
 ---@field width? integer Rendered diagram display width in columns
 ---@field available_width? integer Available display width in the narrowest relevant window
@@ -30,8 +27,6 @@
 local M = {}
 local engine
 local Renderer = require('render_markdown_mermaid.renderer')
-local fences = require('render_markdown_mermaid.fences')
-local root = vim.fs.normalize(vim.fs.dirname(debug.getinfo(1, 'S').source:sub(2)) .. '/../..')
 local highlight_group = vim.api.nvim_create_augroup('RenderMarkdownMermaidHighlights', { clear = true })
 
 local default_highlights = {
@@ -53,27 +48,17 @@ local highlight_links = {
 }
 
 local defaults = {
-    node = 'node',
-    timeout = 2000,
     cache_size = 128,
-    max_concurrent = 2,
     allow_warnings = false,
     highlights = default_highlights,
 }
 
 local options
-local user_options
 
 local function define_default_highlights()
     for group, target in pairs(highlight_links) do
         vim.api.nvim_set_hl(0, group, { default = true, link = target })
     end
-end
-
-local function build_defaults()
-    local config = vim.deepcopy(defaults)
-    config.bridge = root .. '/dist/render.mjs'
-    return config
 end
 
 ---@param info RenderMarkdownMermaidBufferInfo
@@ -103,15 +88,6 @@ function M.format_info(info)
         lines[#lines + 1] = 'Refresh error: ' .. info.refresh_error
     end
     return table.concat(lines, '\n')
-end
-
-function M._register_commands()
-    vim.api.nvim_create_user_command('MermaidPreviewInfo', function()
-        vim.notify(M.format_info(M.info()), vim.log.levels.INFO, { title = 'Mermaid preview' })
-    end, { desc = 'Show Mermaid conversion and fallback status', force = true })
-    vim.api.nvim_create_user_command('MermaidPreviewRetry', function()
-        M.retry()
-    end, { desc = 'Clear Mermaid cache and retry conversions', force = true })
 end
 
 ---@param opts? RenderMarkdownMermaidOptions
@@ -145,16 +121,11 @@ function M.setup(opts)
     end
     local config = vim.tbl_extend('force', vim.deepcopy(defaults), opts)
     config.highlights = highlights
-    if type(config.node) ~= 'string' or config.node == '' then
-        error('node must be a non-empty executable name or path')
-    end
     if type(config.allow_warnings) ~= 'boolean' then
         error('allow_warnings must be a boolean')
     end
-    for _, key in ipairs({ 'timeout', 'cache_size', 'max_concurrent' }) do
-        if type(config[key]) ~= 'number' or config[key] < 1 or config[key] % 1 ~= 0 then
-            error(key .. ' must be a positive integer')
-        end
+    if type(config.cache_size) ~= 'number' or config.cache_size < 1 or config.cache_size % 1 ~= 0 then
+        error('cache_size must be a positive integer')
     end
     if engine then
         engine:dispose()
@@ -165,11 +136,8 @@ function M.setup(opts)
         group = highlight_group,
         callback = define_default_highlights,
     })
-    user_options = vim.deepcopy(config)
-    config.bridge = root .. '/dist/render.mjs'
     options = config
     engine = Renderer.new(config)
-    M._register_commands()
 end
 
 ---@return boolean
@@ -177,9 +145,21 @@ function M.is_setup()
     return engine ~= nil
 end
 
+---Install the pinned LuaJIT module explicitly, never as a side effect of parsing.
+---@return string path
+function M.install()
+    local native = require('render_markdown_mermaid.native')
+    local path = native.install()
+    native.check()
+    if engine then
+        M.retry()
+    end
+    return path
+end
+
 ---@return table
 function M.config()
-    return vim.deepcopy(options or build_defaults())
+    return vim.deepcopy(options or defaults)
 end
 
 ---@param ctx { buf: integer, root: TSNode, last?: boolean }
@@ -188,34 +168,7 @@ function M.parse(ctx)
     if not engine then
         M.setup()
     end
-    local width = fences.width(ctx.buf)
-    local state = engine:begin(ctx.buf, width)
-    local marks = {}
-    local hl = options.highlights
-    for _, fence in ipairs(fences.collect(ctx)) do
-        state.report[#state.report + 1] = fence
-        local result = engine:get(ctx.buf, fence.source)
-        if result.status == 'ready' and Renderer.width_of(result) <= width then
-            local virt_lines = {}
-            for _, row_spans in ipairs(result.spans) do
-                local chunks = {}
-                for _, span in ipairs(row_spans) do
-                    chunks[#chunks + 1] = { span[1], hl[span[2]] or hl.none }
-                end
-                virt_lines[#virt_lines + 1] = chunks
-            end
-            marks[#marks + 1] = {
-                conceal = false,
-                start_row = fence.row,
-                start_col = 0,
-                opts = { virt_lines = virt_lines, virt_lines_above = true },
-            }
-        end
-    end
-    if ctx.last ~= false then
-        engine:finish(ctx.buf)
-    end
-    return marks
+    return engine:parse(ctx)
 end
 
 ---@param buf? integer
@@ -230,7 +183,7 @@ end
 -- Global cache reset is explicit, so failed results never cause retry loops.
 function M.retry()
     local buffers = engine and vim.tbl_keys(engine.buffers) or {}
-    M.setup(user_options and vim.deepcopy(user_options) or nil)
+    M.setup(options)
     for _, buf in ipairs(buffers) do
         if vim.api.nvim_buf_is_valid(buf) and vim.api.nvim_buf_is_loaded(buf) then
             engine:refresh(buf, engine:state(buf))

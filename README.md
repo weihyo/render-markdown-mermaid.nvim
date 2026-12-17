@@ -1,8 +1,6 @@
 # render-markdown-mermaid.nvim
 
-Preview Mermaid diagrams as Unicode character art above their source in Neovim. Uses [lovely-mermaid](https://github.com/xl0/lovely-mermaid) for conversion and [render-markdown.nvim](https://github.com/MeanderingProgrammer/render-markdown.nvim) for display.
-
-The plugin ships a prebuilt bridge. Users need Node, but do not need npm, a build hook, a browser, an image protocol, or Mermaid CLI.
+Preview Mermaid diagrams as Unicode text above their Markdown fences in Neovim. [Meruni](https://github.com/weihyo/meruni) lays out each diagram for the available columns. [render-markdown.nvim](https://github.com/MeanderingProgrammer/render-markdown.nvim) displays the preview and controls toggles and render modes. The original Markdown stays editable.
 
 ## Example
 
@@ -38,21 +36,28 @@ Preview rendered above the fence with semantic highlight groups:
 
 ## Requirements
 
-- Neovim >= 0.11.5.
-- Node >= 22, available as `node` or configured with an executable path.
-- render-markdown.nvim >= 8.14.0 (8.15.0+ enables per-buffer `api.get(buf)` checks).
-- A Markdown Tree-sitter parser. Install `markdown_inline` too for normal render-markdown functionality; this extension does not need a Mermaid parser.
-- macOS or Linux. Glyph appearance and ambiguous-width characters depend on the terminal and font.
+- Neovim >= 0.11.5 with LuaJIT.
+- render-markdown.nvim >= 8.14.0. Version 8.15.0 adds per-buffer `api.get(buf)` checks.
+- The Markdown Tree-sitter parser. Install `markdown_inline` too for normal render-markdown functionality. You do not need a Mermaid parser.
+- macOS or glibc Linux on arm64 or x86-64, or Windows x86-64.
+- `curl` for installation. Neovim 0.11 also needs `shasum` on macOS, `sha256sum` on Linux, or `certutil.exe` on Windows to verify the binary. Neovim 0.12+ verifies it directly.
+
+**Upgrading:** remove `node`, `timeout`, `max_concurrent` and any experimental `backend` option from `setup()`. Run `:MeruniInstall` once after updating. Node.js, npm and a local compiler are not required.
 
 ## Installation
 
-Add the extension as a dependency of your existing render-markdown configuration. With lazy.nvim, merging via `opts` preserves your other render-markdown settings and any existing markdown custom handler:
+Add the extension to your existing render-markdown configuration. This lazy.nvim example installs the pinned LuaJIT module on updates and preserves any previous Markdown handler:
 
 ```lua
 {
     'MeanderingProgrammer/render-markdown.nvim',
     dependencies = {
-        'weihyo/render-markdown-mermaid.nvim',
+        {
+            'weihyo/render-markdown-mermaid.nvim',
+            build = function()
+                require('render_markdown_mermaid').install()
+            end,
+        },
     },
     opts = function(_, opts)
         local mermaid = require('render_markdown_mermaid')
@@ -71,30 +76,31 @@ Add the extension as a dependency of your existing render-markdown configuration
 }
 ```
 
-If you configure render-markdown directly with `config = function()`, register `mermaid.setup()` and set `custom_handlers.markdown = { extends = true, parse = mermaid.parse }` inside your existing `require('render-markdown').setup(...)` call.
+If you manage plugins directly, put both plugins on `runtimepath`, run `:MeruniInstall`, then register `mermaid.parse` in your existing render-markdown setup. Do not call render-markdown setup twice. For a local checkout, replace the extension's repository string in the dependency table with `dir = vim.fn.expand('~/Projects/render-markdown-mermaid.nvim')`.
 
-Do not create a second render-markdown setup that discards your other settings, and do not add an npm build hook. For local development, use `{ dir = vim.fn.expand('~/Projects/render-markdown-mermaid.nvim') }` as the dependency instead of the GitHub repository string.
+### Module installation
 
-If another plugin with the same repository tail name is installed, give this dependency an explicit, distinct plugin-manager name.
+The installer downloads one LuaJIT module for the current Neovim process from [Meruni releases](https://github.com/weihyo/meruni/releases). It verifies the SHA-256 pinned in [native.lua](lua/render_markdown_mermaid/native.lua) before moving the file into a versioned directory under `stdpath('data')/render-markdown-mermaid`. It reuses an existing verified file. The loader checks the digest before loading by absolute path. Installation also renders a test diagram.
+
+Rendering and health checks never download files. A missing or invalid module leaves the source visible. Run `:MeruniInstall` to repair it and refresh tracked buffers. Do not substitute the standalone Lua 5.4 module: it exports the same symbol but uses a different ABI.
 
 ## Usage
 
-Open a Markdown file containing an unindented, closed Mermaid fence (language matching is case-insensitive, e.g. `mermaid` or `Mermaid`):
+Open a Markdown file containing a closed, unindented fence:
 
 ````markdown
 ```mermaid
-graph LR
-    A[Host] --> B[Server]
+flowchart LR; A[客户端] -->|请求| B[服务端]
 ```
 ````
 
-The first parse keeps the source while a pooled Node worker converts it asynchronously. Later parses show the diagram above the fence with semantic highlight groups. The source remains editable and is never replaced.
+The narrowest non-floating window showing this buffer in the current tab sets the available width. Try resizing a split: the example fits in 27 columns, shortens its arrow at 26, and shows only the source at 25. Widening the window restores the preview. Glyph appearance and ambiguous-width characters depend on the terminal and font.
 
-Use render-markdown's own toggle, buffer toggle, and mode configuration. There is no second Mermaid enable state. The preview uses `conceal = false`, so entering the fence does not hide it; leaving render-markdown's configured render modes does. If an asynchronous conversion finishes while the buffer is hidden or in a non-rendering mode, returning to the buffer or rendering mode automatically triggers a refresh.
+On the first pass, the plugin queues uncached diagrams, starting with visible fences. Meruni runs on Neovim's main thread after the parse callback. The plugin yields between diagrams in long batches; individual native calls are synchronous. Meruni's resource limits apply, including 4,096 input bytes per diagram.
 
-Only unindented top-level fences in a top-level Markdown tree are supported. Unclosed fences, indented fences (including list/quote fences and top-level 1–3 space indented fences), and Markdown fences nested inside another Markdown code block remain source-only. Top-level Markdown injections inside non-Markdown host filetypes (such as Quarto or chat buffers) are supported. Unsupported Mermaid syntax, errors, timeouts, and by default parsing warnings remain source-only.
+Use render-markdown's global and buffer toggles. The preview uses `conceal = false`, so entering the fence does not hide it. Leaving the configured render modes does. If layout finishes while a buffer is hidden or in a non-rendering mode, returning to it requests a refresh.
 
-A diagram wider than the narrowest non-floating window showing that buffer in the current tab is not displayed. The successful conversion stays cached, so widening, closing the narrow split, or switching to a wider tab displays it without another conversion. Images, browser previews, long-diagram navigation, and other rendering backends are outside this plugin's scope.
+Only top-level fences in top-level Markdown trees are supported. The language name is case-insensitive. Top-level Markdown injections in other filetypes are supported. Unclosed fences, indented fences, list or quote fences and nested Markdown examples remain source-only. The same applies to errors, unsupported syntax, layouts that cannot fit and, by default, warnings.
 
 ## Existing custom handlers
 
@@ -126,10 +132,7 @@ All options are optional:
 
 ```lua
 require('render_markdown_mermaid').setup({
-    node = 'node',
-    timeout = 2000,
     cache_size = 128,
-    max_concurrent = 2,
     allow_warnings = false,
     highlights = {
         border = 'RenderMarkdownMermaidBorder',
@@ -142,12 +145,9 @@ require('render_markdown_mermaid').setup({
 })
 ```
 
-- `node`: executable name or path, passed directly without a shell. Use a path if your environment-manager shim is slow or needs a project context.
-- `timeout`: milliseconds allowed for one conversion before terminating its worker and reporting a timeout.
-- `cache_size`: maximum completed source results in the shared LRU cache. Live buffers also retain the results they currently reference.
-- `max_concurrent`: maximum active conversions per buffer. Conversions prioritize fences visible in the current tab before off-screen fences and reuse pooled on-demand Node workers that exit automatically after an idle period. Duplicate fences in one buffer share a conversion; concurrent jobs across different buffers are independent.
-- `allow_warnings`: when `false` (default), lovely-mermaid warnings reject partial output and fall back to source. When `true`, partial output is still displayed and warnings are recorded in `:MermaidPreviewInfo`.
-- `highlights`: highlight group assigned to each semantic role from lovely-mermaid (`border`, `text`, `edge`, `edgeLabel`, `title`, `none`).
+- `cache_size`: maximum number of sources in the shared LRU cache. Each entry retains the parsed diagram and its last result. Width changes reuse the parse. Eviction closes the diagram; live buffers keep their displayed results.
+- `allow_warnings`: when `false`, a diagnostic such as an omitted icon leaves the source visible without a preview. When `true`, the plugin displays the result and records warnings in `:MermaidPreviewInfo`.
+- `highlights`: map semantic roles to Neovim highlight groups. The plugin uses the frame's UTF-8 byte ranges, not terminal column indices.
 
 Default highlight groups are defined with `default = true` and refreshed on `ColorScheme`:
 
@@ -160,71 +160,34 @@ Default highlight groups are defined with `default = true` and refreshed on `Col
 | `RenderMarkdownMermaidTitle`     | `Title`      |
 | `RenderMarkdownMermaidNone`      | `Normal`     |
 
-Successes and failures are cached by source. Editing unrelated prose or moving a fence does not rerun conversion. Calling `setup()` again disposes active workers and clears cached results.
-
-Asynchronous refresh uses bounded public-API retries until a subsequent handler parse acknowledges completion, and retries once when re-entering a buffer, window, or rendering mode if completion occurred while hidden or non-rendering. With render-markdown 8.14.0, use debounce <= 1500 ms (render-markdown >= 8.15.0 skips debounce on forced API refreshes).
+Calling `setup()` again discards pending work and clears the cache. Editing unrelated prose or moving a fence does not invalidate a cached diagram. With render-markdown 8.14.0, use debounce <= 1500 ms so a forced refresh can get through. Version 8.15.0 skips debounce on forced API refreshes.
 
 ## Diagnostics
 
-- `:checkhealth render_markdown_mermaid`: check Neovim, Node version, prebuilt bridge presence and smoke execution, the public render-markdown API, and the Markdown parser.
-- `:MermaidPreviewInfo`: show a formatted summary of fence line numbers, conversion states, diagram/window widths, warnings, errors, and refresh errors for the current buffer.
-- `:MermaidPreviewRetry`: dispose current workers, clear the shared cache, and request refreshes for tracked buffers. Use this after fixing Node or restoring a missing bridge.
+- `:MeruniInstall`: install or verify the module, test it, and refresh tracked previews.
+- `:checkhealth render_markdown_mermaid`: check Neovim, render a sample diagram, and check the public render-markdown API and Markdown parser.
+- `:MermaidPreviewInfo`: inspect fence line numbers, layout states, diagram and window widths, warnings, errors and refresh failures.
+- `:MermaidPreviewRetry`: clear the shared cache and retry layouts for tracked buffers. This does not download files or re-enable disabled rendering.
 
-Commands are registered automatically through `plugin/render_markdown_mermaid.lua`, and `:help render-markdown-mermaid` provides full offline documentation.
-
-The Lua equivalents are `require('render_markdown_mermaid').info(buf)` (returning structured data) and `require('render_markdown_mermaid').retry()`. The buffer argument is optional. Retry is global because the content cache is shared; it does not enable disabled rendering.
-
-Errors are queryable rather than repeatedly shown as notifications while you edit.
-
-## Prebuilt bridge and licenses
-
-`dist/render.mjs` bundles lovely-mermaid 0.3.3 and runs without `node_modules`. It is platform-independent JavaScript, not a native executable. Plugin-manager downloads and source archives must include `dist/`.
-
-Plugin code is MIT licensed. Bundled lovely-mermaid is Apache-2.0 licensed; its full license is shipped in [dist/THIRD_PARTY_LICENSES.txt](dist/THIRD_PARTY_LICENSES.txt). The dependency remains pinned to an official npm release. This version does not contain an unpublished arrowhead fix or replace glyphs globally.
+The Lua equivalents are `require('render_markdown_mermaid').install()`, `.info(buf)` and `.retry()`. The buffer argument is optional. See `:help render-markdown-mermaid` for offline documentation.
 
 ## Development and verification
 
-Contributor tools are Git, hk >= 2.17.0, uv, Python 3, and StyLua, in addition to Node. Prettier is installed from the npm lockfile; hk obtains pinned Python checkers through uv. These tools are not needed to use the prebuilt plugin.
-
-In a Git checkout, install development dependencies and the local Git hook:
+Use Make, hk >= 2.17.0, uv, Python 3 and StyLua. Set `NVIM` to select a particular Neovim executable. The test targets require a Markdown parser and an installed Meruni module.
 
 ```sh
-npm ci
 hk install
-```
+make install   # Explicitly download or reuse the verified module.
+make check     # Read-only repository checks and Lua tests.
 
-Formatting and checks share the configuration in `hk.pkl`:
-
-```sh
-npm run format        # Fix eligible files without staging them.
-npm run format:check # Read-only format and common file checks.
-npm run build        # Regenerate the committed bridge after source changes.
-npm run check        # Format checks, prebuilt verification, and tests.
-```
-
-Prettier formats JavaScript, JSON, Markdown, and YAML; StyLua formats Lua; Ruff checks and formats Python. Markdown prose is not hard-wrapped, and embedded code examples are preserved. Generated `dist/` files and `package-lock.json` are not formatted; their generating tools own them.
-
-The pre-commit hook uses the same checks and can fix files. If it changes anything, the commit stops without staging the fixes. Review the diff and stage the changes manually before retrying. Hooks do not run the full Neovim test suite; run `npm run check` before committing behavior changes.
-
-`npm run check` also verifies byte-for-byte prebuilt output, tests the bridge copied outside the project without module lookup (both one-shot and `--worker` modes), and runs Lua lifecycle and real-conversion tests. Node's built-in test runner is used; no JavaScript test framework is required. Neovim tests require a Markdown parser on runtimepath.
-
-To run against a separate render-markdown checkout and parser installation:
-
-```sh
 export NVIM_TEST_RTP="/path/to/render-markdown.nvim:/path/to/parser-runtime"
-npm run test:integration
-npm run test:terminal
+make integration terminal
 ```
 
-The integration suite verifies real extmarks, semantic highlights, built-in/custom handler composition, toggles, hidden-buffer refresh recovery, deletion, cache reuse, and asynchronous completion with a long debounce. The terminal suite additionally uses Python 3's standard library and a real PTY to verify Chinese sequence-diagram footers, screen cleanup, insert-mode behavior, and unchanged source. Set `NVIM` for these two suites to use a particular Neovim executable.
+`make integration` checks real extmarks, split resizing, semantic highlights, handler composition, toggles and hidden-buffer recovery. It runs a separate long-debounce case. `make terminal` uses Python's standard library and a real PTY on macOS or Linux to check Chinese footers, toggles, insert mode and unchanged source. On Windows, use the headless commands from [CI](.github/workflows/ci.yml) with semicolon-separated runtime paths.
 
-GitHub Actions (`.github/workflows/ci.yml`) runs formatting, linting, `check:dist`, and the full bridge/Lua/integration/terminal suites across Linux and macOS without `node_modules`, covering minimum supported runtimes (Neovim 0.11.5, Node 22, render-markdown.nvim 8.14.0) and current stable releases.
+Run `hk fix --all --no-stage` separately for formatting, then review the diff. The pre-commit hook stops if it changes files and does not stage fixes. Before distributing a version, test a fresh installation and the minimum supported Neovim and render-markdown versions.
 
-Before distributing a version:
+## License
 
-1. Run `npm ci`, `npm run build`, and `npm run check`.
-2. Run the integration and terminal suites, including the minimum supported runtimes and render-markdown 8.14.0.
-3. Review the source, lockfile, generated bridge, and third-party license together.
-4. Include the prebuilt files in the version commit before tagging or creating a source archive.
-
-No release automation or network access is needed to use the plugin.
+The plugin is [MIT licensed](LICENSE). Meruni binaries are distributed separately. If you redistribute a module, include `meruni-licenses.txt` from the matching Meruni release.
