@@ -26,4 +26,4 @@ Only an explicit installation may download a module. Pin the release and all pla
 
 ## Contribution workflow
 
-Follow [contribution-flow](.agents/skills/contribution-flow/SKILL.md) for branches, commits, PRs, pre-merge squash-rebase and merge authorization.
+Follow [contribution-flow](.agents/skills/contribution-flow/SKILL.md) for branches, changelog updates, commits, PRs, pre-merge squash-rebase and merge authorization.
