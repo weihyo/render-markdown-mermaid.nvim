@@ -16,10 +16,10 @@ Maintain these repository-specific settings to match the project configuration; 
 - **Issue policy**: Optional; link an existing Issue with `Closes #<issue>` when one applies (no `.github/ISSUE_TEMPLATE/` configured).
 - **PR template**: `.github/PULL_REQUEST_TEMPLATE.md`
 - **Local gate**: `make check` after `make install`; also run `make integration terminal` when runtime rendering or terminal behavior changes
-- **Required CI checks**: `Format and lint` and `Tests` across `ubuntu-latest` (Neovim `v0.11.5` / `render-markdown` `v8.14.0`, and Neovim `stable` / `render-markdown` `v8.15.0`), `macos-latest` (Neovim `stable` / `render-markdown` `v8.15.0`), and `windows-latest` (Neovim `v0.13.0` / `render-markdown` `v8.15.0`) in `.github/workflows/ci.yml`
+- **Required CI checks**: `Format and lint` and the full `Tests` matrix in `.github/workflows/ci.yml` (Ubuntu, macOS, and Windows)
 - **Merge strategy**: Rebase merge after rebasing onto `origin/main` and squashing branch commits locally (`gh pr merge "<pr>" --rebase --match-head-commit "<head-sha>"`)
 - **Commit convention**: Use the rules below; no Conventional Commits `type:` prefixes
-- **Changelog**: `CHANGELOG.md` (user-facing surfaces: `setup()` options, user commands `:MeruniInstall`, `:MermaidPreviewInfo`, `:MermaidPreviewRetry`, and `:checkhealth render_markdown_mermaid`, highlight groups, rendering/layout/fallback behavior, installer verification behavior, and Neovim / `render-markdown.nvim` / platform compatibility)
+- **Changelog**: `CHANGELOG.md` (see `## Changelog` below for user-facing surfaces and entry rules)
 
 ## Commit and PR conventions
 
