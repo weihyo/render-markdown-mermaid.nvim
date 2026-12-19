@@ -78,20 +78,45 @@ function M.collect(ctx)
     return result
 end
 
+---@param win integer
+---@return integer?
+local function window_width(win)
+    local info = vim.fn.getwininfo(win)[1]
+    if info then
+        return vim.api.nvim_win_get_width(win) - info.textoff
+    end
+end
+
+---@param buf integer
+---@return boolean
+function M.in_current_tab(buf)
+    local tab = vim.api.nvim_get_current_tabpage()
+    for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+        if vim.api.nvim_win_get_tabpage(win) == tab then
+            return true
+        end
+    end
+    return false
+end
+
 ---@param buf integer
 ---@return integer
 function M.width(buf)
-    local width = vim.o.columns
+    local width, float_width = nil, nil
     local tab = vim.api.nvim_get_current_tabpage()
     for _, win in ipairs(vim.fn.win_findbuf(buf)) do
-        if vim.api.nvim_win_get_tabpage(win) == tab and vim.api.nvim_win_get_config(win).relative == '' then
-            local info = vim.fn.getwininfo(win)[1]
-            if info then
-                width = math.min(width, vim.api.nvim_win_get_width(win) - info.textoff)
+        if vim.api.nvim_win_get_tabpage(win) == tab then
+            local available = window_width(win)
+            if available then
+                if vim.api.nvim_win_get_config(win).relative == '' then
+                    width = width and math.min(width, available) or available
+                else
+                    float_width = float_width and math.min(float_width, available) or available
+                end
             end
         end
     end
-    return math.max(0, width)
+    return math.max(0, math.min(vim.o.columns, width or float_width or vim.o.columns))
 end
 
 ---@param buf integer
