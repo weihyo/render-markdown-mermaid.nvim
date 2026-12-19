@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Bug fixes
+
+- Background refreshes no longer re-render buffers at the full terminal width after switching to another tabpage, and switching tabs now updates previews in unfocused splits to match the active tab's window width.
+- Markdown buffers shown only in floating windows now lay out previews against the narrowest floating window width instead of falling back to the full terminal width.
+
 ## [0.3.0]
 
 ### Breaking changes

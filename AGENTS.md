@@ -8,10 +8,10 @@ This plugin returns marks from a render-markdown.nvim custom handler. Meruni own
 
 - Require Neovim >= 0.11.5 with LuaJIT, render-markdown.nvim >= 8.14.0, and the Markdown Tree-sitter parser.
 - Render unindented, closed, top-level Mermaid fences (case-insensitive info string) in top-level Markdown trees, including Markdown injections in non-Markdown host filetypes. Do not change source text.
-- Lay out for the narrowest non-floating window in the current tab. Map UTF-8 byte ranges and roles to highlight chunks. If the diagram does not fit, including Neovim's display width, keep the source. Do the same for errors and, unless `allow_warnings = true`, diagnostics. Report reasons through info/health, not notifications on every parse.
+- Lay out for the narrowest non-floating window in the current tab (or the narrowest floating window when the buffer is only shown in floats). Map UTF-8 byte ranges and roles to highlight chunks. If the diagram does not fit, including Neovim's display width, keep the source. Do the same for errors and, unless `allow_warnings = true`, diagnostics. Report reasons through info/health, not notifications on every parse.
 - Cache parsed diagrams by source and layout results by width. Only the shared LRU owns native handles. Close them on eviction and disposal. Live buffers may keep independent Lua results.
 - Deduplicate sources and process visible fences first. Schedule bounded batches after the handler returns; never apply stale work after edits, detach or setup. A native call is synchronous and subject to Meruni's resource limits.
-- Use only public render requests (`api.get(buf)` and `api.render({ buf = buf })`) with bounded retries until parse acknowledges completion. Recover on `BufWinEnter`/`WinEnter`/`ModeChanged` after hidden buffers, non-rendering modes or tabs of different widths.
+- Use only public render requests (`api.get(buf)` and `api.render({ buf = buf })`) with bounded retries until parse acknowledges completion, pausing while the buffer is not shown in the current tab. Recover on `BufWinEnter`/`WinEnter`/`TabEnter`/`ModeChanged` after hidden buffers, non-rendering modes or tabs of different widths.
 
 ## Distribution
 

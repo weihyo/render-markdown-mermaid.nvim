@@ -94,7 +94,7 @@ flowchart LR; A[客户端] -->|请求| B[服务端]
 ```
 ````
 
-The narrowest non-floating window showing this buffer in the current tab sets the available width. Try resizing a split: the example fits in 27 columns, shortens its arrow at 26, and shows only the source at 25. Widening the window restores the preview. Glyph appearance and ambiguous-width characters depend on the terminal and font.
+The narrowest non-floating window showing this buffer in the current tab sets the available width (falling back to the narrowest floating window when the buffer is only shown in floats). Try resizing a split: the example fits in 27 columns, shortens its arrow at 26, and shows only the source at 25. Widening the window restores the preview. Glyph appearance and ambiguous-width characters depend on the terminal and font.
 
 On the first pass, the plugin queues uncached diagrams, starting with visible fences. Meruni runs on Neovim's main thread after the parse callback. The plugin yields between diagrams in long batches; individual native calls are synchronous. Meruni's resource limits apply, including 4,096 input bytes per diagram.
 

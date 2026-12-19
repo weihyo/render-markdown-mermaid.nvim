@@ -69,8 +69,9 @@ filetypes are supported.
 The plugin schedules visible fences first. Meruni runs on the main thread
 after parsing. Each native call is synchronous and subject to Meruni's limits,
 including 4,096 bytes per diagram. Resizing uses the narrowest non-floating
-window showing the buffer in the current tab. If a diagram does not fit, the
-plugin shows only the source until the window is wide enough.
+window showing the buffer in the current tab, or the narrowest floating
+window when the buffer is only shown in floats. If a diagram does not fit,
+the plugin shows only the source until the window is wide enough.
 
 ==============================================================================
 4. CONFIGURATION                              *render-markdown-mermaid-config*

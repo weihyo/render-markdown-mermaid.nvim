@@ -7,6 +7,10 @@ local lifecycle = vim.api.nvim_create_augroup('RenderMarkdownMermaid', { clear =
 local queued = { status = 'queued' }
 local slice_ns = 4 * 1000 * 1000
 
+local function width_changed(buf, state)
+    return state.columns ~= nil and next(state.items) ~= nil and fences.width(buf) ~= state.columns
+end
+
 function Renderer.new(options)
     local self = setmetatable({
         options = options,
@@ -19,6 +23,23 @@ function Renderer.new(options)
         group = lifecycle,
         callback = function()
             self:dispose()
+        end,
+    })
+    self.tab_enter = vim.api.nvim_create_autocmd('TabEnter', {
+        group = lifecycle,
+        callback = function()
+            if self.disposed then
+                return
+            end
+            for buf, state in pairs(self.buffers) do
+                if
+                    vim.api.nvim_buf_is_valid(buf)
+                    and fences.in_current_tab(buf)
+                    and (state.needs_refresh or width_changed(buf, state))
+                then
+                    self:refresh(buf, state)
+                end
+            end
         end,
     })
     return self
@@ -86,6 +107,7 @@ function Renderer:dispose()
     end
     self.disposed = true
     pcall(vim.api.nvim_del_autocmd, self.leave)
+    pcall(vim.api.nvim_del_autocmd, self.tab_enter)
     for _, buf in ipairs(vim.tbl_keys(self.buffers)) do
         self:forget(buf)
     end
@@ -122,7 +144,7 @@ function Renderer:refresh(buf, state)
                 state.refresh = nil
                 return
             end
-            if not api.get(buf) or #vim.fn.win_findbuf(buf) == 0 then
+            if not api.get(buf) or not fences.in_current_tab(buf) then
                 state.refresh = nil
                 return
             end
@@ -130,6 +152,9 @@ function Renderer:refresh(buf, state)
             if not rendered then
                 state.refresh_error = tostring(err)
                 state.refresh = nil
+                return
+            end
+            if state.refresh ~= token then
                 return
             end
             if index < #delays then
@@ -171,12 +196,7 @@ function Renderer:state(buf)
                 end
                 if state.needs_refresh then
                     self:refresh(buf, state)
-                elseif
-                    (args.event == 'BufWinEnter' or args.event == 'WinEnter')
-                    and state.columns ~= nil
-                    and next(state.items) ~= nil
-                    and fences.width(buf) ~= state.columns
-                then
+                elseif (args.event == 'BufWinEnter' or args.event == 'WinEnter') and width_changed(buf, state) then
                     self:refresh(buf, state)
                 end
             end,
