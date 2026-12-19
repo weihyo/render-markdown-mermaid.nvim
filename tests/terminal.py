@@ -20,36 +20,42 @@ def main():
     with tempfile.TemporaryDirectory(prefix="mermaid-screen-") as directory:
         report = Path(directory) / "screen.json"
         master, slave = pty.openpty()
-        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
-        process = subprocess.Popen(
-            [
-                os.environ.get("NVIM", "nvim"),
-                "-u",
-                str(ROOT / "tests/terminal.lua"),
-                "-i",
-                "NONE",
-                "-n",
-                str(ROOT / "tests/fixtures/sequence.md"),
-            ],
-            cwd=ROOT,
-            stdin=slave,
-            stdout=slave,
-            stderr=slave,
-            env={
-                **os.environ,
-                "TERM": "xterm-256color",
-                "MERMAID_SCREEN_REPORT": str(report),
-            },
-        )
-        os.close(slave)
+        process = None
         output = bytearray()
-        pending = b""
-        replies = {
-            b"\x1b]11;?": b"\x1b]11;rgb:ffff/ffff/ffff\x1b\\",
-            b"\x1b[5n": b"\x1b[0n",
-            b"\x1b[c": b"\x1b[?1;2c",
-        }
         try:
+            try:
+                fcntl.ioctl(
+                    slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0)
+                )
+                process = subprocess.Popen(
+                    [
+                        os.environ.get("NVIM", "nvim"),
+                        "-u",
+                        str(ROOT / "tests/terminal.lua"),
+                        "-i",
+                        "NONE",
+                        "-n",
+                        str(ROOT / "tests/fixtures/sequence.md"),
+                    ],
+                    cwd=ROOT,
+                    stdin=slave,
+                    stdout=slave,
+                    stderr=slave,
+                    env={
+                        **os.environ,
+                        "TERM": "xterm-256color",
+                        "MERMAID_SCREEN_REPORT": str(report),
+                    },
+                )
+            finally:
+                os.close(slave)
+
+            pending = b""
+            replies = {
+                b"\x1b]11;?": b"\x1b]11;rgb:ffff/ffff/ffff\x1b\\",
+                b"\x1b[5n": b"\x1b[0n",
+                b"\x1b[c": b"\x1b[?1;2c",
+            }
             deadline = time.monotonic() + 15
             while process.poll() is None and time.monotonic() < deadline:
                 if not select.select([master], [], [], 0.05)[0]:
@@ -73,14 +79,20 @@ def main():
                     for size in range(1, len(query)):
                         if data.endswith(query[:size]) and size > len(pending):
                             pending = data[-size:]
-            process.wait(timeout=max(0.1, deadline - time.monotonic()))
+            try:
+                process.wait(timeout=max(0.1, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired as error:
+                tail = output.decode(errors="replace")[-6000:]
+                raise AssertionError(
+                    f"Neovim terminal test timed out:\n{tail}"
+                ) from error
             assert process.returncode == 0, output.decode(errors="replace")[-6000:]
         finally:
-            if process.poll() is None:
+            if process is not None and process.poll() is None:
                 process.kill()
                 process.wait()
             os.close(master)
-        data = json.loads(report.read_text())
+        data = json.loads(report.read_text(encoding="utf-8"))
         for key in ("preview", "reenabled"):
             screen = data[key]
             assert "┌───┴──┐ ┌───┴──┐" in screen, screen
