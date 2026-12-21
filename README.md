@@ -1,5 +1,10 @@
 # render-markdown-mermaid.nvim
 
+> [!NOTE]
+> This repository is archived and no longer maintained. For Neovim 0.13+, use [mdlive.nvim](https://github.com/weihyo/mdlive.nvim), an in-place Markdown renderer with built-in optional [Meruni](https://github.com/weihyo/meruni) Mermaid previews.
+>
+> Existing releases remain available if you stay on `render-markdown.nvim` or Neovim 0.11/0.12.
+
 Preview Mermaid diagrams as Unicode text above their Markdown fences in Neovim. [Meruni](https://github.com/weihyo/meruni) lays out each diagram for the available columns. [render-markdown.nvim](https://github.com/MeanderingProgrammer/render-markdown.nvim) displays the preview and controls toggles and render modes. The original Markdown stays editable.
 
 ## Example
